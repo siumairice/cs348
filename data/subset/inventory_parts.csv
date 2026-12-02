@@ -2,3 +2,16 @@ inventory_id,part_num,color_id,quantity,is_spare,img_url
 9904,2339,308,2,False,https://cdn.rebrickable.com/media/parts/elements/4518606.jpg
 9904,2417,288,2,False,https://cdn.rebrickable.com/media/parts/elements/4505066.jpg
 9904,2423,2,2,False,https://cdn.rebrickable.com/media/parts/elements/242328.jpg
+151,2339,308,8,False,https://cdn.rebrickable.com/media/parts/elements/4518606.jpg
+12839,2339,308,3,False,https://cdn.rebrickable.com/media/parts/elements/4518606.jpg
+15966,2339,7,2,False,https://cdn.rebrickable.com/media/parts/elements/233902.jpg
+15966,2339,7,3,True,https://cdn.rebrickable.com/media/parts/elements/233902.jpg
+15966,2339,14,2,False,https://cdn.rebrickable.com/media/parts/ldraw/14/2339.png
+19869,2339,308,3,False,https://cdn.rebrickable.com/media/parts/elements/4518606.jpg
+58117,3626bpr0546,484,1,False,https://cdn.rebrickable.com/media/parts/elements/4528908.jpg
+58117,40239,0,1,False,https://cdn.rebrickable.com/media/parts/elements/4153393.jpg
+58117,970c41,70,1,False,https://cdn.rebrickable.com/media/parts/elements/4529328.jpg
+58117,973c41h19pr1397,484,1,False,https://cdn.rebrickable.com/media/parts/elements/4531406.jpg
+58118,3626bpr0546,484,1,False,https://cdn.rebrickable.com/media/parts/elements/4528908.jpg
+58118,970c41,70,1,False,https://cdn.rebrickable.com/media/parts/elements/4529328.jpg
+58118,973c41h19pr1397,484,1,False,https://cdn.rebrickable.com/media/parts/elements/4531406.jpg

@@ -695,16 +695,15 @@ def remove_user_part(user_id: int, part_num: str, color_id: int):
 
 @app.post("/api/users/{user_id}/parts/from-set/{set_num}", status_code=204)
 def add_set_parts(user_id: int, set_num: str):
-    """Add every non-spare part of a set's latest inventory, e.g. for a set the user owns."""
+    """Add every non-spare part of a set's latest inventory, minifig parts included."""
     require_user(user_id)
     added = run_write(
         """
         INSERT INTO user_parts (user_id, part_num, color_id, quantity)
-        SELECT %s, ip.part_num, ip.color_id, ip.quantity
+        SELECT %s, ir.part_num, ir.color_id, ir.quantity
         FROM inventories i
-        JOIN inventory_parts ip ON ip.inventory_id = i.id
+        JOIN inventory_requirements ir ON ir.inventory_id = i.id
         WHERE i.set_num = %s
-          AND ip.is_spare = 0
           AND i.version = (SELECT MAX(version) FROM inventories WHERE set_num = %s)
         ON DUPLICATE KEY UPDATE quantity = user_parts.quantity + VALUES(quantity)
         """,
@@ -716,28 +715,30 @@ def add_set_parts(user_id: int, set_num: str):
 
 
 # Feature 3 query. A set is buildable when the user owns at least the required
-# quantity of every non-spare part/colour in the set's latest inventory.
+# quantity of every non-spare part/colour in the set's latest inventory,
+# including the parts of the set's minifigures.
 #
-# Rather than checking every set, start from the user's parts: `matched` uses
-# idx_inventory_parts_part_color to find each inventory that shares a
+# inventory_requirements (built at import) lists what each inventory needs:
+# its own non-spare parts plus its minifigs' parts. Rather than checking every
+# set, start from the user's parts: `matched` uses
+# idx_inventory_requirements_part_color to find each inventory that shares a
 # part/colour with the collection and counts the lots the user fully covers.
-# inventory_totals (precomputed at import) gives each inventory's total lots,
+# inventory_totals (also built at import) gives each inventory's total lots,
 # so a set is buildable when lots_covered = lots. Sets with no part in common
-# with the collection, or with no non-spare parts, never become candidates,
+# with the collection, or with no parts at all, never become candidates,
 # so an empty inventory is never reported as buildable.
 BUILDABLE_SQL = """
     WITH matched AS (
         SELECT
-            ip.inventory_id,
-            SUM(o.quantity >= ip.quantity) AS lots_covered,
-            SUM(LEAST(ip.quantity, o.quantity)) AS pieces_owned
+            ir.inventory_id,
+            SUM(o.quantity >= ir.quantity) AS lots_covered,
+            SUM(LEAST(ir.quantity, o.quantity)) AS pieces_owned
         FROM user_parts o
-        JOIN inventory_parts ip
-          ON ip.part_num = o.part_num
-         AND ip.color_id = o.color_id
-         AND ip.is_spare = 0
+        JOIN inventory_requirements ir
+          ON ir.part_num = o.part_num
+         AND ir.color_id = o.color_id
         WHERE o.user_id = %s
-        GROUP BY ip.inventory_id
+        GROUP BY ir.inventory_id
     ),
     coverage AS (
         SELECT

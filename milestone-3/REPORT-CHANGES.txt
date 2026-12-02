@@ -1,0 +1,331 @@
+REPORT CHANGES FOR MILESTONE 3
+==============================
+
+These are the edits the Milestone 2 report needs after the fixes for the TA's feedback:
+- Feature 3 now counts minifigure parts.
+- The sample data has rows that the queries filter out.
+- The Feature 5 sample test is fixed.
+
+Each section lists what to change and gives replacement text you can paste.
+Numbers come from db/test-sample.out, db/test-production.out,
+db/test-production-plans.out and a measurement run with the report's method
+(EXPLAIN, one warm-up, median of 5 from performance_schema).
+
+Query numbers in db/test-sample.out are now:
+  Query 1  what each sample user owns
+  Query 2  Feature 1
+  Query 3  Feature 2 (Indiana Jones)
+  Query 4  Feature 2 (Castle and its subthemes)
+  Query 5  Feature 3 buildable (sample_user)
+  Query 6  Feature 3 "Almost there" (sample_user)
+  Query 7  Feature 3 "Almost there" (bricks_only_user)
+  Query 8  Feature 4 completed sets
+  Query 9  Feature 4 after "Remove"
+  Query 10 Feature 5
+
+
+------------------------------------------------------------------------
+R3. Sample data plan
+------------------------------------------------------------------------
+Replace the description and the contents table.
+
+Our sample database is a small portion of the real Rebrickable dataset, in
+data/subset/. We built it by picking an Indiana Jones set and following every
+foreign key back to the rows it needs. Then we added real rows that each
+feature must leave out, so the sample tests show the filters working. Every
+reference in the subset resolves and each table has at least one row. Because
+the rows are real, the sample loads with the same importer as the production
+data.
+
+Table | Rows | Contents
+themes | 4 | Indiana Jones (264); Castle (186) and its subthemes Black Falcons (187) and Fantasy Era (193)
+sets | 6 | 20004-1 Jungle Cruiser, COMCON002-1 Indiana Jones Brickmaster Pack, 7625-1 River Chase (Indiana Jones), KSB28-1 BrickMaster Sample Magazine (Indiana Jones, 0 pieces), 7048-1 Troll Warship (Fantasy Era), 6074-1 Black Falcon's Fortress (Black Falcons)
+inventories | 8 | COMCON002-1; 7625-1 versions 1 and 2; 7048-1; 6074-1; KSB28-1 (no parts); the two minifigures fig-005869 and fig-005870
+inventory_parts | 16 | 3 brick lots of COMCON002-1; part 2339 in 7625-1 (both versions), 7048-1 and 6074-1 (Light Gray, a Light Gray spare lot, and Yellow); 7 lots for the two Ugha Warrior minifigures
+inventory_sets, inventory_minifigs | 2, 2 | COMCON002-1 and KSB28-1 include 20004-1; COMCON002-1 includes the two minifigures
+parts, part_categories, colors, part_relationships | 10, 6, 8, 3 | The parts and colours above, plus 14395 and 76768 (mould variant and alternate of 2339) and 3626b (3626bpr0546 is a print of it)
+elements, minifigs, color_mappings, part_mappings, set_mappings | 2 to 4 each | Rows the original tables refer to
+
+Rows that are there to be filtered out:
+- Feature 1: 6074-1 has part 2339 only in other colours, one lot of them spares.
+  7625-1 has the part in two inventory versions but must appear once.
+- Feature 2: KSB28-1 has 0 pieces. 7048-1 and 6074-1 are in other themes.
+- Feature 3: the minifigure inventories are not sets. 7625-1 and 7048-1 need
+  more of 2339 than the user owns. 7625-1 version 1 is not the latest version.
+  KSB28-1 has no parts.
+- Feature 4: another user's completed set.
+- Feature 5: a print relationship that doesn't involve 2339.
+
+To load it, run docker compose run --rm -e DATA_DIR=/data/subset importer.
+Then db/test-sample.sql adds the user data the catalogue doesn't have:
+- sample_user owns every part of COMCON002-1, minifigure parts included
+  (added with the app's "I own this set" query), and has completed two sets on
+  fixed dates.
+- bricks_only_user owns only COMCON002-1's own bricks and has completed 7625-1.
+The script's output is in db/test-sample.out. Every feature returns at least
+one row, and comments in the script say which rows each query leaves out.
+
+DELETE: "The sample's limits come from the real data: only COMCON002-1 has an
+inventory, so Feature 3 has a single candidate set."
+
+
+------------------------------------------------------------------------
+R4. Production data
+------------------------------------------------------------------------
+- Change "and then builds inventory_totals from inventory_parts" to:
+  "and then builds two derived tables: inventory_requirements (each inventory's
+  non-spare parts plus the parts of its minifigures) and inventory_totals (from
+  inventory_requirements)."
+- Import time: add "Building the two derived tables takes about 23 more
+  seconds. A skipped import only builds them if they are empty."
+- Row table: replace the inventory_totals row with these two rows:
+    inventory_requirements (built from inventory_parts and inventory_minifigs) | 1,560,930
+    inventory_totals (built from inventory_requirements) | 39,420
+- Last sentence: "...adds a user who owns every part of Rivendell (10316-1),
+  minifigure parts included."
+
+
+------------------------------------------------------------------------
+R5a. Assumptions
+------------------------------------------------------------------------
+Replace the "buildable" assumption with:
+
+A set counts as buildable for a user only if they own at least the required
+quantity of every non-spare part in the set, including the parts of the set's
+minifigures, matching both part number and colour. For now we don't count
+colour substitutions or alternate parts. A set with no parts at all is not
+considered buildable.
+
+
+------------------------------------------------------------------------
+R5c. Relational schema
+------------------------------------------------------------------------
+Add this row, after inventory_minifigs:
+
+inventory_requirements | inventory_id, part_num, color_id, quantity | PK: (inventory_id, part_num, color_id). FKs: inventory_id references inventories, part_num references parts, color_id references colors. CHECK quantity > 0. Index on (part_num, color_id, quantity). Built by the importer (see R5d).
+
+Change the inventory_totals row to:
+"... Built from inventory_requirements by the importer (see R5d)."
+
+In the paragraph below the table, change the inventory_totals sentence to:
+"inventory_requirements and inventory_totals are derived data that the importer
+rebuilds after every load (see R5d)."
+
+
+------------------------------------------------------------------------
+R5d. Design decisions and revisions
+------------------------------------------------------------------------
+Alternative 1 (storing totals): update the numbers.
+- "We store them in inventory_totals (39,420 rows)"
+- "the rebuild takes about 2 seconds": change to "rebuilding both derived
+  tables takes about 23 seconds".
+- "for a user who owns Rivendell's 965 lots, the Feature 3 query takes
+  108.896 ms (median of 5) with the table and 365.771 ms when it computes the
+  totals on the fly. Both return identical output."
+
+Alternative 2 (parts, not sets):
+- "owning Rivendell adds 898 rows": change to "owning Rivendell adds 965 rows".
+- The idx_inventory_parts_part_color mention for Feature 3 becomes
+  idx_inventory_requirements_part_color.
+
+Add a fourth item under "Revisions forced by the real data":
+
+4. Minifigure parts are counted toward a set (inventory_requirements).
+In Rebrickable, a set's inventory_parts doesn't include the parts of its
+minifigures. inventory_minifigs lists the set's minifigures, and each
+minifigure's parts are in its own inventory (set_num fig-...). Our first
+Feature 3 query only read inventory_parts, so it ignored minifigure parts.
+9,446 sets have minifigures, and 303 inventories consist only of minifigures.
+For a user who owned every part of Rivendell, the query reported 12 buildable
+sets. 8 of them were minifigure packs that counted as buildable because their
+minifigure parts were skipped. The importer now builds inventory_requirements:
+each inventory's non-spare parts plus, for each minifigure, the non-spare parts
+of its latest inventory times the minifigure's quantity. A part and colour that
+appears in both is summed into one lot. inventory_totals is built from this
+table, and Feature 3 and "I own this set" read it instead of inventory_parts.
+Each set's required pieces now match its num_parts in sets.csv: Rivendell needs
+6,181 pieces (was 6,088). The same user can now build 4 sets.
+
+
+------------------------------------------------------------------------
+R6-R10 performance setup
+------------------------------------------------------------------------
+"who owns every non-spare part of Rivendell (10316-1): 898 part/colour rows
+and 6,088 pieces": change to "who owns every non-spare part of Rivendell
+(10316-1), minifigure parts included: 965 part/colour rows and 6,181 pieces".
+
+
+------------------------------------------------------------------------
+R6. Feature 1
+------------------------------------------------------------------------
+Expected output: change "(Query 1 in test-sample.out)" to "(Query 2 in
+test-sample.out)" and replace the table:
+
+set_num | name | year | num_parts | theme_name | parent_theme_name
+7048-1 | Troll Warship | 2008 | 494 | Fantasy Era | Castle
+7625-1 | River Chase | 2008 | 234 | Indiana Jones | NULL
+COMCON002-1 | Indiana Jones Brickmaster Pack | 2008 | 116 | Indiana Jones | NULL
+
+Add after it: "7625-1 has the part in both of its inventory versions but is
+listed once, because of DISTINCT. 6074-1 is left out because it has 2339 only
+in Light Gray and Yellow."
+
+(The production numbers are unchanged. Feature 1 still reads inventory_parts.)
+
+
+------------------------------------------------------------------------
+R7. Feature 2
+------------------------------------------------------------------------
+Expected output: change to "(Query 3 in test-sample.out)" and replace the table:
+
+set_num | name | year | num_parts | theme_name | parent_theme_name
+20004-1 | Jungle Cruiser | 2008 | 83 | Indiana Jones | NULL
+COMCON002-1 | Indiana Jones Brickmaster Pack | 2008 | 116 | Indiana Jones | NULL
+7625-1 | River Chase | 2008 | 234 | Indiana Jones | NULL
+
+Add: "KSB28-1 (Indiana Jones, 0 pieces) is left out by the minimum, and the
+Castle sets by the theme. Query 4 runs the same query for Castle (186), which
+returns 6074-1 and 7048-1 from its subthemes Black Falcons and Fantasy Era."
+
+
+------------------------------------------------------------------------
+R8. Feature 3
+------------------------------------------------------------------------
+Intro: optionally add "A set's parts include the parts of its minifigures."
+
+Query template: replace the matched CTE with:
+
+WITH matched AS (
+   SELECT
+       ir.inventory_id,
+       SUM(o.quantity >= ir.quantity) AS lots_covered,
+       SUM(LEAST(ir.quantity, o.quantity)) AS pieces_owned
+   FROM
+       user_parts AS o
+       JOIN inventory_requirements AS ir
+           ON ir.part_num = o.part_num
+           AND ir.color_id = o.color_id
+   WHERE
+       o.user_id = <USER_ID>
+   GROUP BY
+       ir.inventory_id
+),
+(the rest of the query is unchanged)
+
+Sample input: "USER_ID = the id of sample_user, who owns every part of
+COMCON002-1, minifigure parts included; LIMIT = 49."
+
+Expected output (Query 5 in test-sample.out):
+set_num | name | year | pieces_required | pieces_owned | lots_missing
+COMCON002-1 | Indiana Jones Brickmaster Pack | 2008 | 13 | 13 | 0
+
+Replace the explanation paragraph with:
+
+Rather than checking every set, the query starts from the user's parts.
+inventory_requirements, which the importer builds, lists every non-spare
+part/colour an inventory needs, including the parts of its minifigures.
+matched finds each inventory that shares at least one part and colour with the
+user, and counts the lots (part/colour rows) the user owns enough of. coverage
+compares that with inventory_totals, the number of lots and pieces each
+inventory needs. A set is buildable when no lots are missing, using only its
+latest inventory version. An inventory with no parts in common with the user
+never becomes a candidate, so a set with no parts can't show up as buildable.
+
+In the sample, COMCON002-1 needs 13 pieces: 6 of its own and 7 from its two
+Ugha Warrior minifigures. The query leaves out the minifigures' own
+inventories (they aren't sets), 7625-1 and 7048-1 (the user has 2 of part 2339
+but they need 3 and 8), 7625-1's older version 1, and KSB28-1 (no parts). The
+"Almost there" query (Query 6) lists 7625-1 once, for its latest version, and
+7048-1. bricks_only_user owns only COMCON002-1's own bricks. For them,
+COMCON002-1 appears under "Almost there" with 4 lots (7 pieces) missing
+(Query 7).
+
+Performance on production data (R-c):
+"Input: the test user from db/test-production.sql, who owns every part of
+Rivendell (10316-1), minifigure parts included: 965 part/colour lots and 6,181
+pieces. LIMIT = 49. The query returns 4 sets."
+
+EXPLAIN:
+select_type | table | type | key | rows | filtered | Extra
+PRIMARY | <derived3> | ALL | NULL | 10515 | 100.00 | Using temporary; Using filesort
+PRIMARY | it | eq_ref | PRIMARY | 1 | 100.00 | Using where
+PRIMARY | i | eq_ref | PRIMARY | 1 | 100.00 | Using where
+PRIMARY | s | eq_ref | PRIMARY | 1 | 100.00 | NULL
+DEPENDENT SUBQUERY | i2 | ref | uq_inventories_set_version | 1 | 100.00 | Using index
+DERIVED | o | ref | PRIMARY | 965 | 100.00 | Using temporary
+DERIVED | ir | ref | idx_inventory_requirements_part_color | 10 | 100.00 | Using index
+
+Timing: 105.572, 108.585, 112.309, 112.099 and 108.896 ms. Median: 108.896 ms.
+The "almost there" query took a median of 161.460 ms.
+
+Replace the explanation paragraph with:
+
+MySQL starts from the user's 965 lots (a primary-key lookup on user_parts).
+For each lot, it finds the inventories that need that part and colour through
+idx_inventory_requirements_part_color. That gives 260,796 matches across
+15,694 inventories, which are grouped in a temporary table. This step takes
+most of the time: about 113 ms of the 124 ms EXPLAIN ANALYZE run. Each
+candidate is then checked against inventory_totals by primary key. Only the 30
+with no missing lots go on to the latest-version check and the join to sets,
+which leaves 4 sets; most of the others are Rivendell's minifigures. For
+comparison, a NOT EXISTS query that checks all 28,547 sets against the same
+requirements took a median of 261.442 ms and finds the same 4 sets.
+
+Implementation and testing (R-d):
+- Change "BUILDABLE_SQL in app.py" to "BUILDABLE_SQL in app.py, reading
+  inventory_requirements".
+- Test case 2: "'I own this set' on Rivendell (10316-1) adds 965 part/colour
+  lots, 6,181 pieces, minifigure parts included. What Can I Build then shows 4
+  buildable sets, Rivendell first."
+- Test case 3: "... with 1 lot missing and 6,162 of 6,181 pieces owned."
+- Figure 3: retake the screenshot. The caption should say 4 buildable sets.
+
+
+------------------------------------------------------------------------
+R9. Feature 4
+------------------------------------------------------------------------
+- Sample input: add "bricks_only_user has completed 7625-1, which must not
+  appear in sample_user's list."
+- Expected output: unchanged (Query 8).
+- "After removing 20004-1, listing again returns only COMCON002-1 (Query 6 in
+  test-sample.out)": change "Query 6" to "Query 9".
+
+
+------------------------------------------------------------------------
+R10. Feature 5
+------------------------------------------------------------------------
+Replace:
+  "This output is from the full dataset. On the data/subset/ sample, only the
+  M 14395 row is returned, which matches db/test-sample.out."
+with:
+  "The sample database returns the same two rows (Query 10 in
+  test-sample.out). It also has a print relationship between 3626bpr0546 and
+  3626b, which the query leaves out because it doesn't involve 2339."
+
+
+------------------------------------------------------------------------
+R12. Team Members and Contributions
+------------------------------------------------------------------------
+Add to whoever is credited, for example:
+- Fixed Milestone 2 feedback: Feature 3 now counts minifigure parts (new
+  derived table inventory_requirements); added sample rows that each feature
+  filters out; fixed the Feature 5 sample test; re-measured Feature 3 on the
+  production data.
+
+
+------------------------------------------------------------------------
+R13. Tool and AI use
+------------------------------------------------------------------------
+Optionally add:
+We used Claude Code to address the Milestone 2 feedback. It added the
+inventory_requirements table so that Feature 3 counts minifigure parts,
+extended the sample subset with real rows that each query filters out, fixed
+the Feature 5 sample test, regenerated the test outputs and re-measured
+Feature 3. We reviewed the changes and the new outputs.
+
+
+------------------------------------------------------------------------
+E/R diagram (from the TA's feedback)
+------------------------------------------------------------------------
+Put the full diagram in the report itself (not just a link), and add
+inventory_requirements to it if the diagram shows derived tables.

@@ -10,7 +10,7 @@ export default function BuildPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">What can I build?</h1>
         <p className="text-sm text-muted">
-          Sets where you own at least the required quantity of every non-spare part, matching part
+          Sets where you own at least the required quantity of every non-spare part, minifigure parts included, matching part
           number and colour. Based on{" "}
           <Link href="/my-parts" className="text-accent hover:underline">
             your parts

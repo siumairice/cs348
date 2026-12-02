@@ -20,7 +20,7 @@ Feature numbers match the report (R6 to R10). All five are implemented.
 | --- | --- | --- | --- | --- |
 | 1 (R6) | Find sets that contain a given part in a given colour | Implemented | **Find Sets** (`/find-sets`): enter a part number, pick one of the colours it comes in, and see the sets, newest first. Also linked from each part's page | `list_part_colors`, `list_sets_with_part` in `app.py`; `web/app/find-sets/page.tsx` |
 | 2 (R7) | Search sets by theme and piece count | Implemented | **Sets** (`/sets`): theme drop-down, min/max pieces, year range, name search, sorting, pagination | `list_sets` in `app.py`; `web/app/sets/page.tsx` |
-| 3 (R8) | Find sets the user can build with their pieces | Implemented | **My Parts** (`/my-parts`) to enter pieces, or **I own this set** on a set page; **What Can I Build** (`/build`) for buildable and nearly buildable sets | `list_user_parts`, `add_user_part`, `remove_user_part`, `add_set_parts`, `list_buildable_sets`, and `BUILDABLE_SQL` in `app.py`; `inventory_totals` in `db/schema.sql`; `web/app/my-parts/`, `web/app/build/page.tsx` |
+| 3 (R8) | Find sets the user can build with their pieces | Implemented | **My Parts** (`/my-parts`) to enter pieces, or **I own this set** on a set page; **What Can I Build** (`/build`) for buildable and nearly buildable sets | `list_user_parts`, `add_user_part`, `remove_user_part`, `add_set_parts`, `list_buildable_sets`, and `BUILDABLE_SQL` in `app.py`; `inventory_requirements` and `inventory_totals` in `db/schema.sql`; `web/app/my-parts/`, `web/app/build/page.tsx` |
 | 4 (R9) | Mark sets as completed and list them | Implemented | **Mark as Completed** / **Remove** on a set page; **My Completed Sets** (`/completed`) | `list_completed`, `mark_completed`, `remove_completed` in `app.py`; `web/app/completed/` |
 | 5 (R10) | Find related parts (prints, patterns, alternate moulds, alternates, sub-parts, pairs) | Implemented | **Parts** (`/parts`) to search, then a part's page (`/parts/[partNum]`) | `list_parts`, `get_part` in `app.py`; `web/app/parts/` |
 
@@ -72,7 +72,7 @@ It reads `API_URL` (default `http://localhost:8000`). Pages fetch from FastAPI o
 
 ## Sample database
 
-The sample database is a small, hand-picked, foreign-key-valid subset of Rebrickable in `data/subset/`: two Indiana Jones sets, with exactly the themes, parts, colours, minifigs, and inventory rows they need (one to four rows per table). It is small enough to check query results by hand.
+The sample database is a small, hand-picked, foreign-key-valid subset of real Rebrickable rows in `data/subset/`: six sets with the themes, parts, colours, minifigs, and inventory rows they need (one to sixteen rows per table). Besides the rows each feature should return, it has rows each feature should leave out: part 2339 in other colours, sets from other themes, a set with 0 pieces and an empty inventory, a set with two inventory versions, minifigure inventories, and a part relationship that doesn't involve 2339. `db/test-sample.sql` notes which rows each query leaves out. It is small enough to check query results by hand.
 
 **Create and load it.** With the stack running (`docker compose up --build`), load the subset in place of the full data:
 
@@ -127,7 +127,7 @@ docker compose run --rm -e FORCE_IMPORT=1 importer
 - **Checks** that all 15 files exist, that each header has the expected columns, and that no file is still a Git LFS pointer. It stops with a clear message otherwise.
 - **Transforms** each row: `True`/`False` become booleans, empty cells become `NULL`, numeric columns become integers, and `color_mappings.csv`'s `id` column is renamed to `color_id`.
 - **Loads** tables parent-first, streaming each CSV in batches of 5,000 rows, with foreign key checks on. The only exception is `themes`, which references itself. The inserts run in one transaction, and the whole load takes about 30 seconds.
-- **Derives** `inventory_totals` (part/colour lots and pieces per inventory) from `inventory_parts`. Feature 3 uses it.
+- **Derives** `inventory_requirements` (every non-spare part/colour an inventory needs, including the parts of its minifigures, taken from each minifig's own inventory) and `inventory_totals` (lots and pieces per inventory, from `inventory_requirements`). Feature 3 and "I own this set" use them. Building them takes about 25 seconds on the full data; a skipped import only builds them if they are empty.
 - **Skips** the import on later starts when every table already has the same row count as its CSV, so restarts are quick. Switching `DATA_DIR` or downloading a newer export changes the counts and triggers a reload. Use `FORCE_IMPORT=1` to reload anyway.
 
 | Table | Rows (snapshot) |
@@ -138,7 +138,8 @@ docker compose run --rm -e FORCE_IMPORT=1 importer
 | `set_mappings` | 71,742 |
 | `parts` | 64,906 |
 | `inventories` | 47,793 |
-| `inventory_totals` (derived) | 39,117 |
+| `inventory_requirements` (derived) | 1,560,930 |
+| `inventory_totals` (derived) | 39,420 |
 | `part_relationships` | 37,543 |
 | `sets` | 28,547 |
 | `inventory_minifigs` | 25,906 |
@@ -201,7 +202,7 @@ Dockerfile             backend and importer image
 docker-compose.yml     db, importer, app, web services
 db/
   schema.sql           tables, keys, CHECK constraints, indexes, demo user (sample and production)
-  import_data.py       validates, transforms, and loads the CSVs; builds inventory_totals
+  import_data.py       validates, transforms, and loads the CSVs; builds inventory_requirements and inventory_totals
   download_data.sh     downloads the latest production CSVs from Rebrickable
   test-sample.sql      one query per feature, for the sample database
   test-sample.out      expected output of test-sample.sql on the sample database

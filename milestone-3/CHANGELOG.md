@@ -13,3 +13,10 @@
 - Added `/parts` (search) and `/parts/[partNum]` (related parts grouped by relationship) pages to the frontend, plus a Parts link in the nav. Clicking a row opens that part. The detail page shows 100 related parts per page (`?page=N`).
 - Added the related-parts query for part 2339 to `db/test-sample.sql` and its subset output to `db/test-sample.out`.
 - Documented the new endpoints in the README.
+
+## Milestone 2 feedback
+
+- **Feature 3 counts minifigure parts.** Rebrickable keeps a set's minifigures in `inventory_minifigs` and their parts in each minifig's own inventory, so `inventory_parts` alone left them out. The importer now builds `inventory_requirements`: each inventory's non-spare parts plus its minifigs' parts (latest minifig inventory version, times the minifig quantity). `inventory_totals` is built from it, and `BUILDABLE_SQL` and "I own this set" read it instead of `inventory_parts`. A set's required pieces now match its piece count, for example Rivendell needs 6,181 pieces (was 6,088) and COMCON002-1 needs 116. On the full data, owning Rivendell now makes 4 sets buildable instead of 12. The other 8 were minifigure packs that the old query called buildable because it skipped the minifigure parts.
+- **Sample rows that get filtered out.** `data/subset/` now has 6 sets (all real Rebrickable rows): 7625-1 River Chase (two inventory versions), 7048-1 Troll Warship and 6074-1 Black Falcon's Fortress (Castle subthemes, part 2339 in other colours and as spares), KSB28-1 (0 pieces, empty inventory), and the inventories of COMCON002-1's two minifigures. `db/test-sample.sql` adds a second user who owns only COMCON002-1's bricks and has a completed set of their own, and notes what each query leaves out.
+- **Feature 5 sample test.** The subset now has part 76768 and its alternate relationship to 2339, so the sample output matches the report's expected output. The test uses the app's query (with the category join and `FIELD` ordering), and a print relationship that doesn't involve 2339 shows the filter working.
+- Re-ran `db/test-production.sql` and `db/explain_production.py` for the new Feature 3 query.

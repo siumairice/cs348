@@ -7,7 +7,8 @@ The import is skipped when every table already has the same row count as its
 CSV, so restarting Compose is fast and switching DATA_DIR reloads. Set
 FORCE_IMPORT=1 to drop the catalogue tables and load them again anyway.
 The users, user_parts, and user_completed_sets tables are never dropped.
-inventory_totals is rebuilt from inventory_parts on every run.
+inventory_requirements and inventory_totals are rebuilt after every load
+(and built on a skipped run if they are empty).
 """
 
 import csv
@@ -178,8 +179,9 @@ def already_loaded(cursor):
     return True
 
 
-# Tables computed from the CSV tables rather than loaded from a CSV.
-DERIVED_TABLES = ["inventory_totals"]
+# Tables computed from the CSV tables rather than loaded from a CSV,
+# children first so they can be dropped in this order.
+DERIVED_TABLES = ["inventory_totals", "inventory_requirements"]
 
 
 # CHECK constraints on tables the importer never drops. CREATE TABLE IF NOT
@@ -215,15 +217,53 @@ def load_schema(cursor):
     run_schema(cursor)
 
 
-def build_inventory_totals(cursor):
+def derived_tables_built(cursor):
+    for table in DERIVED_TABLES:
+        cursor.execute(f"SELECT EXISTS (SELECT 1 FROM {table})")
+        if not cursor.fetchone()[0]:
+            return False
+    return True
+
+
+def build_derived_tables(cursor):
+    """Rebuild inventory_requirements and inventory_totals from the catalogue."""
     started = time.monotonic()
-    cursor.execute("DELETE FROM inventory_totals")
+    cursor.execute("TRUNCATE TABLE inventory_totals")
+    cursor.execute("TRUNCATE TABLE inventory_requirements")
+    # A set's own non-spare parts, plus the non-spare parts of each minifig it
+    # contains (from the minifig's latest inventory, times the minifig quantity).
+    # A part/colour that appears in both is summed into one lot.
+    cursor.execute(
+        """
+        INSERT INTO inventory_requirements (inventory_id, part_num, color_id, quantity)
+        SELECT inventory_id, part_num, color_id, SUM(quantity)
+        FROM (
+            SELECT ip.inventory_id, ip.part_num, ip.color_id, ip.quantity
+            FROM inventory_parts AS ip
+            WHERE ip.is_spare = 0
+            UNION ALL
+            SELECT im.inventory_id, fp.part_num, fp.color_id, im.quantity * fp.quantity
+            FROM inventory_minifigs AS im
+            JOIN inventories AS fi
+              ON fi.set_num = im.fig_num
+             AND fi.version = (
+                 SELECT MAX(fi2.version) FROM inventories AS fi2 WHERE fi2.set_num = im.fig_num
+             )
+            JOIN inventory_parts AS fp ON fp.inventory_id = fi.id AND fp.is_spare = 0
+        ) AS needed
+        GROUP BY inventory_id, part_num, color_id
+        """
+    )
+    print(
+        f"Built {cursor.rowcount:>9,} rows in inventory_requirements "
+        f"({time.monotonic() - started:.1f}s)"
+    )
+    started = time.monotonic()
     cursor.execute(
         """
         INSERT INTO inventory_totals (inventory_id, lots, pieces)
         SELECT inventory_id, COUNT(*), SUM(quantity)
-        FROM inventory_parts
-        WHERE is_spare = 0
+        FROM inventory_requirements
         GROUP BY inventory_id
         """
     )
@@ -269,9 +309,10 @@ def main():
 
         if not FORCE_IMPORT and already_loaded(cursor):
             # Older volumes may predate newer tables, so apply the schema and
-            # rebuild the derived totals anyway. Both are cheap.
+            # build the derived tables if they are empty.
             run_schema(cursor)
-            build_inventory_totals(cursor)
+            if not derived_tables_built(cursor):
+                build_derived_tables(cursor)
             connection.commit()
             print(f"Data from {DATA_DIR} already loaded. Set FORCE_IMPORT=1 to reload.")
             return
@@ -285,7 +326,7 @@ def main():
             import_table(cursor, table, filename, columns)
             if self_referencing:
                 cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
-        build_inventory_totals(cursor)
+        build_derived_tables(cursor)
         connection.commit()
         print(f"Rebrickable data import from {DATA_DIR} complete.")
     except Error as exc:

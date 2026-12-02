@@ -121,10 +121,30 @@ CREATE TABLE IF NOT EXISTS inventory_minifigs (
     FOREIGN KEY (fig_num) REFERENCES minifigs(fig_num)
 );
 
--- Derived from inventory_parts by db/import_data.py after every import:
--- the number of distinct non-spare part/colour lots and pieces per inventory.
--- The "what can I build" query compares against these totals instead of
--- re-counting up to 1.5M inventory_parts rows on every request.
+-- Derived by db/import_data.py after every import: every non-spare part/colour
+-- an inventory needs, including the parts of its minifigures. Rebrickable lists
+-- a set's minifigures in inventory_minifigs and their parts in each minifig's
+-- own inventory, so inventory_parts alone leaves them out. Each minifig's latest
+-- inventory version is used, multiplied by how many of that minifig the set has.
+-- Feature 3 and "I own this set" read this table instead of inventory_parts.
+CREATE TABLE IF NOT EXISTS inventory_requirements (
+    inventory_id INT NOT NULL,
+    part_num VARCHAR(32) NOT NULL,
+    color_id INT NOT NULL,
+    quantity INT NOT NULL,
+    CONSTRAINT chk_inventory_requirements_quantity CHECK (quantity > 0),
+    PRIMARY KEY (inventory_id, part_num, color_id),
+    -- Covering index for Feature 3's lookup by the user's part/colour lots.
+    KEY idx_inventory_requirements_part_color (part_num, color_id, quantity),
+    FOREIGN KEY (inventory_id) REFERENCES inventories(id),
+    FOREIGN KEY (part_num) REFERENCES parts(part_num),
+    FOREIGN KEY (color_id) REFERENCES colors(id)
+);
+
+-- Derived from inventory_requirements by db/import_data.py after every import:
+-- the number of part/colour lots and pieces each inventory needs, minifigure
+-- parts included. The "what can I build" query compares against these totals
+-- instead of re-counting the requirements on every request.
 CREATE TABLE IF NOT EXISTS inventory_totals (
     inventory_id INT PRIMARY KEY,
     lots INT NOT NULL,

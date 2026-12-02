@@ -9,8 +9,9 @@
 -- User data goes to a separate `production_user`, so the website's demo user is untouched.
 
 -- ---------------------------------------------------------------------------
--- Setup: a test user who owns every part of Rivendell (10316-1, 6,088 non-spare pieces)
--- and has completed two sets on fixed dates, so the output is the same every run.
+-- Setup: a test user who owns every part of Rivendell (10316-1), minifigure parts
+-- included (965 lots, 6,181 pieces), and has completed two sets on fixed dates,
+-- so the output is the same every run.
 -- ---------------------------------------------------------------------------
 INSERT INTO users (username, email)
 VALUES ('production_user', 'production@example.com')
@@ -22,12 +23,12 @@ DELETE FROM user_parts WHERE user_id = @user_id;
 DELETE FROM user_completed_sets WHERE user_id = @user_id;
 
 -- "I own this set" button (POST /api/users/{id}/parts/from-set/10316-1).
+-- inventory_requirements includes the parts of the set's minifigures.
 INSERT INTO user_parts (user_id, part_num, color_id, quantity)
-SELECT @user_id, ip.part_num, ip.color_id, ip.quantity
+SELECT @user_id, ir.part_num, ir.color_id, ir.quantity
 FROM inventories i
-JOIN inventory_parts ip ON ip.inventory_id = i.id
+JOIN inventory_requirements ir ON ir.inventory_id = i.id
 WHERE i.set_num = '10316-1'
-  AND ip.is_spare = 0
   AND i.version = (SELECT MAX(version) FROM inventories WHERE set_num = '10316-1')
 ON DUPLICATE KEY UPDATE quantity = user_parts.quantity + VALUES(quantity);
 
@@ -141,16 +142,15 @@ SELECT 'Feature 3: sets production_user can build (owns all Rivendell parts)' AS
 -- plan: Feature 3, buildable sets (app query)
 WITH matched AS (
     SELECT
-        ip.inventory_id,
-        SUM(o.quantity >= ip.quantity) AS lots_covered,
-        SUM(LEAST(ip.quantity, o.quantity)) AS pieces_owned
+        ir.inventory_id,
+        SUM(o.quantity >= ir.quantity) AS lots_covered,
+        SUM(LEAST(ir.quantity, o.quantity)) AS pieces_owned
     FROM user_parts o
-    JOIN inventory_parts ip
-      ON ip.part_num = o.part_num
-     AND ip.color_id = o.color_id
-     AND ip.is_spare = 0
+    JOIN inventory_requirements ir
+      ON ir.part_num = o.part_num
+     AND ir.color_id = o.color_id
     WHERE o.user_id = @user_id
-    GROUP BY ip.inventory_id
+    GROUP BY ir.inventory_id
 ),
 coverage AS (
     SELECT
@@ -180,16 +180,15 @@ LIMIT 10;
 -- plan: Feature 3, almost-buildable sets (app query)
 WITH matched AS (
     SELECT
-        ip.inventory_id,
-        SUM(o.quantity >= ip.quantity) AS lots_covered,
-        SUM(LEAST(ip.quantity, o.quantity)) AS pieces_owned
+        ir.inventory_id,
+        SUM(o.quantity >= ir.quantity) AS lots_covered,
+        SUM(LEAST(ir.quantity, o.quantity)) AS pieces_owned
     FROM user_parts o
-    JOIN inventory_parts ip
-      ON ip.part_num = o.part_num
-     AND ip.color_id = o.color_id
-     AND ip.is_spare = 0
+    JOIN inventory_requirements ir
+      ON ir.part_num = o.part_num
+     AND ir.color_id = o.color_id
     WHERE o.user_id = @user_id
-    GROUP BY ip.inventory_id
+    GROUP BY ir.inventory_id
 ),
 coverage AS (
     SELECT
@@ -215,21 +214,20 @@ WHERE i.version = (SELECT MAX(i2.version) FROM inventories i2 WHERE i2.set_num =
 ORDER BY cov.pieces_owned / cov.pieces_required DESC, cov.lots_missing, s.set_num
 LIMIT 10;
 
--- Cross-check with the report's NOT EXISTS template (R8), which checks every set:
--- both forms must find the same number of buildable sets.
--- plan: Feature 3, report's NOT EXISTS template (for comparison)
-SELECT COUNT(*) AS buildable_sets_report_template
+-- Cross-check with a NOT EXISTS form that checks every set against the same
+-- requirements: both forms must find the same number of buildable sets.
+-- plan: Feature 3, NOT EXISTS form (for comparison)
+SELECT COUNT(*) AS buildable_sets_not_exists
 FROM sets s
 JOIN inventories i ON i.set_num = s.set_num
 WHERE i.version = (SELECT MAX(i2.version) FROM inventories i2 WHERE i2.set_num = s.set_num)
   AND EXISTS (
-      SELECT 1 FROM inventory_parts r WHERE r.inventory_id = i.id AND r.is_spare = 0
+      SELECT 1 FROM inventory_requirements r WHERE r.inventory_id = i.id
   )
   AND NOT EXISTS (
       SELECT 1
-      FROM inventory_parts AS required
+      FROM inventory_requirements AS required
       WHERE required.inventory_id = i.id
-        AND required.is_spare = 0
         AND required.quantity > COALESCE(
             (
                 SELECT SUM(owned.quantity)
